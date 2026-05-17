@@ -113,7 +113,7 @@ function modeValues(mode: SceneMode, mobile: boolean) {
     return { intensity: mobile ? 0.024 : 0.031, maxShift: mobile ? 0.016 : 0.021, imageScale: 1.3, light: 0.7 };
   }
   if (mode === "strong") {
-    return { intensity: mobile ? 0.018 : 0.023, maxShift: mobile ? 0.012 : 0.016, imageScale: 1.3, light: 0.58 };
+    return { intensity: mobile ? 0.024 : 0.031, maxShift: mobile ? 0.017 : 0.022, imageScale: 1.3, light: 0.58 };
   }
   return { intensity: mobile ? 0.012 : 0.015, maxShift: mobile ? 0.008 : 0.011, imageScale: 1.3, light: 0.45 };
 }
@@ -121,8 +121,13 @@ function modeValues(mode: SceneMode, mobile: boolean) {
 export default function HeroDepthMvp2({ mode }: { mode: SceneMode }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const uniformsRef = useRef<UniformStore | null>(null);
+  const orientationEnabledRef = useRef(false);
+  const effectEnabledRef = useRef(true);
   const [webglReady, setWebglReady] = useState<boolean | null>(null);
   const [mobile, setMobile] = useState(false);
+  const [orientationSupported, setOrientationSupported] = useState(false);
+  const [effectEnabled, setEffectEnabled] = useState(true);
+  const [gyroStatus, setGyroStatus] = useState<"idle" | "active" | "blocked" | "unsupported">("idle");
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -212,10 +217,12 @@ export default function HeroDepthMvp2({ mode }: { mode: SceneMode }) {
     scene.add(plane);
 
     const targetMouse = new THREE.Vector2(0, 0);
+    const zeroMouse = new THREE.Vector2(0, 0);
     const currentMouse = uniforms.uMouse.value;
     const smoothMouse = uniforms.uMouseSmooth.value;
 
     const onPointerMove = (event: PointerEvent) => {
+      if (!effectEnabledRef.current) return;
       const rect = container.getBoundingClientRect();
       const x = (event.clientX - rect.left) / rect.width;
       const y = (event.clientY - rect.top) / rect.height;
@@ -226,8 +233,19 @@ export default function HeroDepthMvp2({ mode }: { mode: SceneMode }) {
       targetMouse.set(0, 0);
     };
 
+    const onDeviceOrientation = (event: DeviceOrientationEvent) => {
+      if (!orientationEnabledRef.current) return;
+      if (event.beta == null || event.gamma == null) return;
+
+      const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+      const mappedX = clamp(event.gamma / 32, -1, 1);
+      const mappedY = clamp(event.beta / 42, -1, 1);
+      targetMouse.set(mappedX * 0.65, -mappedY * 0.65);
+    };
+
     container.addEventListener("pointermove", onPointerMove);
     container.addEventListener("pointerleave", onPointerLeave);
+    window.addEventListener("deviceorientation", onDeviceOrientation);
 
     const resizeObserver = new ResizeObserver(() => {
       const nextW = Math.max(container.clientWidth, 1);
@@ -239,6 +257,9 @@ export default function HeroDepthMvp2({ mode }: { mode: SceneMode }) {
 
     let raf = 0;
     const animate = () => {
+      if (!effectEnabledRef.current) {
+        targetMouse.lerp(zeroMouse, 0.12);
+      }
       currentMouse.lerp(targetMouse, 0.14);
       smoothMouse.lerp(currentMouse, 0.1);
       renderer.render(scene, camera);
@@ -250,6 +271,7 @@ export default function HeroDepthMvp2({ mode }: { mode: SceneMode }) {
       cancelAnimationFrame(raf);
       container.removeEventListener("pointermove", onPointerMove);
       container.removeEventListener("pointerleave", onPointerLeave);
+      window.removeEventListener("deviceorientation", onDeviceOrientation);
       resizeObserver.disconnect();
       geometry.dispose();
       material.dispose();
@@ -263,6 +285,87 @@ export default function HeroDepthMvp2({ mode }: { mode: SceneMode }) {
   }, [mobile]);
 
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    setOrientationSupported("DeviceOrientationEvent" in window);
+    const saved = window.localStorage.getItem("hero-3d-enabled");
+    if (saved === "0") {
+      effectEnabledRef.current = false;
+      setEffectEnabled(false);
+    }
+  }, []);
+
+  const enableGyroIfPossible = async () => {
+    if (typeof window === "undefined") return;
+    if (!("DeviceOrientationEvent" in window)) {
+      orientationEnabledRef.current = false;
+      setGyroStatus("unsupported");
+      return;
+    }
+
+    try {
+      type IOSOrientationEvent = typeof DeviceOrientationEvent & {
+        requestPermission?: () => Promise<"granted" | "denied">;
+      };
+
+      const orientationEvent = DeviceOrientationEvent as IOSOrientationEvent;
+      if (typeof orientationEvent.requestPermission === "function") {
+        const permission = await orientationEvent.requestPermission();
+        if (permission !== "granted") {
+          orientationEnabledRef.current = false;
+          setGyroStatus("blocked");
+          return;
+        }
+      }
+
+      orientationEnabledRef.current = true;
+      setGyroStatus("active");
+    } catch {
+      orientationEnabledRef.current = false;
+      setGyroStatus("blocked");
+    }
+  };
+
+  const handleToggleEffect = async () => {
+    const next = !effectEnabled;
+    setEffectEnabled(next);
+    effectEnabledRef.current = next;
+
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem("hero-3d-enabled", next ? "1" : "0");
+    }
+
+    if (!next) {
+      orientationEnabledRef.current = false;
+      setGyroStatus("idle");
+      return;
+    }
+
+    if (mobile) {
+      await enableGyroIfPossible();
+    }
+  };
+
+  useEffect(() => {
+    effectEnabledRef.current = effectEnabled;
+  }, [effectEnabled]);
+
+  useEffect(() => {
+    if (!effectEnabled) {
+      orientationEnabledRef.current = false;
+      setGyroStatus("idle");
+      return;
+    }
+
+    if (!mobile) {
+      orientationEnabledRef.current = false;
+      setGyroStatus("idle");
+      return;
+    }
+
+    void enableGyroIfPossible();
+  }, [mobile, effectEnabled]);
+
+  useEffect(() => {
     const uniforms = uniformsRef.current;
     if (!uniforms) return;
     const config = modeValues(mode, mobile);
@@ -271,6 +374,25 @@ export default function HeroDepthMvp2({ mode }: { mode: SceneMode }) {
     uniforms.uMaxShift.value = config.maxShift;
     uniforms.uLightIntensity.value = config.light;
   }, [mode, mobile]);
+
+  const motionToggle = (
+    <div className="pointer-events-none absolute inset-x-0 top-[70%] z-[60] flex justify-center px-4 md:top-[70%]">
+      <div className="pointer-events-auto px-3 py-2">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={effectEnabled}
+          aria-label="Activer ou desactiver l'effet 3D"
+          onClick={() => void handleToggleEffect()}
+          className={`relative h-[31px] w-[51px] rounded-[16px] transition-colors duration-200 ease-out ${effectEnabled ? "bg-[#34C759]" : "bg-[#e9e9eb]"}`}
+        >
+          <span
+            className={`absolute left-[2px] top-[2px] h-[27px] w-[27px] rounded-full bg-white shadow-[0px_3px_8px_rgba(0,0,0,0.15),0px_3px_1px_rgba(0,0,0,0.06)] transition-transform duration-200 ease-out ${effectEnabled ? "translate-x-[20px]" : "translate-x-0"}`}
+          />
+        </button>
+      </div>
+    </div>
+  );
 
   if (webglReady === false) {
     return (
@@ -286,9 +408,17 @@ export default function HeroDepthMvp2({ mode }: { mode: SceneMode }) {
             maskImage: "radial-gradient(ellipse at center, black 76%, transparent 100%)",
           }}
         />
+        {motionToggle}
       </div>
     );
   }
 
-  return <div ref={containerRef} className="h-full w-full translate-y-[8vh]" />;
+  return (
+    <div className="relative h-full w-full">
+      <div className="h-full w-full translate-y-[8vh]">
+        <div ref={containerRef} className="h-full w-full" />
+      </div>
+      {motionToggle}
+    </div>
+  );
 }

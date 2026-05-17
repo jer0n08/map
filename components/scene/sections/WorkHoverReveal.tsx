@@ -157,7 +157,7 @@ export default function WorkHoverReveal({ items }: WorkHoverRevealProps) {
                   <span className="text-[clamp(1.6rem,5vw,2.4rem)] font-light tracking-[0.08em] text-white/70 transition-colors duration-300 group-hover:text-black/70">
                     {itemNumber}
                   </span>
-                  <h3 className="text-[clamp(1.6rem,5vw,3.4rem)] font-semibold leading-[1.02] tracking-[-0.03em] transition-colors duration-300 group-hover:text-black">
+                  <h3 className="text-[clamp(1.6rem,5vw,6rem)] font-light leading-[1.02] tracking-[-0.03em] transition-colors duration-300 group-hover:text-black">
                     {item.title}
                   </h3>
                 </div>
